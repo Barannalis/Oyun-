@@ -260,3 +260,45 @@ describe('TikTok hediye olayları', () => {
     expect(gifts).toEqual([{ user: 'izleyici', giftName: 'Gül' }]);
   });
 });
+
+describe('TikTok v3 mesaj biçimi (tiktok-live-connector 2.x)', () => {
+  it('yorum metnini content alanından, kullanıcıyı displayId alanından okur', async () => {
+    const { createConnection, made } = factory([succeed]);
+    const received: ChatMessage[] = [];
+    source = new TikTokChatSource({ uniqueId: 'yayinci', createConnection, onStatus: () => undefined });
+    source.subscribe((m) => received.push(m));
+    source.start();
+    await waitFor(() => made.length === 1);
+    made[0].emit('chat', { content: 'gır', user: { displayId: 'izleyici_1', nickname: 'Görünen Ad' } });
+    made[0].emit('chat', { content: '', comment: 'SOL', user: { displayId: 'izleyici_2' } });
+    expect(received.map((m) => [m.user, m.text])).toEqual([
+      ['izleyici_1', 'gır'],
+      ['izleyici_2', 'SOL'],
+    ]);
+  });
+
+  it('v3 hediyesinde adı gift.name alanından okur, seri olmayan hediyeyi hemen sayar', async () => {
+    const { createConnection, made } = factory([succeed]);
+    const gifts: Array<{ user: string; giftName: string }> = [];
+    source = new TikTokChatSource({ uniqueId: 'yayinci', createConnection, onStatus: () => undefined });
+    source.subscribeGift((g) => gifts.push({ user: g.user, giftName: g.giftName }));
+    source.start();
+    await waitFor(() => made.length === 1);
+    made[0].emit('gift', { user: { displayId: 'a' }, gift: { name: 'Rose', combo: true }, repeatEnd: 0 });
+    made[0].emit('gift', { user: { displayId: 'a' }, gift: { name: 'Rose', combo: true }, repeatEnd: 1 });
+    made[0].emit('gift', { user: { displayId: 'b' }, gift: { name: 'Lion', combo: false }, repeatEnd: 0 });
+    expect(gifts).toEqual([
+      { user: 'a', giftName: 'Rose' },
+      { user: 'b', giftName: 'Lion' },
+    ]);
+  });
+
+  it('v3 yorumu ile GİR yazan izleyici oyuna katılır', async () => {
+    const { createConnection, made } = factory([succeed]);
+    app = await createApp({ port: 0, hostToken: 't', corsOrigins: [], seed: 14, tiktok: { uniqueId: 'yayinci', createConnection } });
+    await waitFor(() => made.length === 1);
+    made[0].emit('connected');
+    made[0].emit('chat', { content: 'gır', user: { displayId: 'canli_izleyici' } });
+    await waitFor(() => app?.room.world.players.canli_izleyici !== undefined);
+  });
+});

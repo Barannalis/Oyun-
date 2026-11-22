@@ -4,16 +4,35 @@ import type { ChatMessage, ChatSource, GiftMessage, SourceInfo, SourceStatus } f
  * Adaptörün ihtiyaç duyduğu minimum bağlantı arayüzü. tiktok-live-connector'ın
  * TikTokLiveConnection sınıfı bunu karşılar. Testlerde sahte bir uygulama kullanılır.
  */
+/**
+ * Kütüphanenin yorum mesajı. tiktok-live-connector 2.x v3 protokolünü kullanır
+ * (metin `content`, kullanıcı adı `user.displayId`). Eski biçim (`comment`,
+ * `user.uniqueId`) de desteklenir.
+ */
+export interface TikTokUser {
+  displayId?: string;
+  uniqueId?: string;
+  nickname?: string;
+}
+
 export interface ChatPayload {
-  comment: string;
-  user?: { uniqueId?: string; nickname?: string };
+  content?: string;
+  comment?: string;
+  user?: TikTokUser;
 }
 
 export interface GiftPayload {
-  user?: { uniqueId?: string; nickname?: string };
+  user?: TikTokUser;
+  /** v3: hediye bilgisi. `combo` true ise seri hediyedir. */
+  gift?: { name?: string; combo?: boolean };
+  /** Eski biçim. */
   giftDetails?: { giftName?: string };
-  /** Seri hediyelerde son paket 1 (veya true) olur. Yalnızca o paket sayılır. */
+  /** Seri hediyelerde son paket 1 (veya true) olur. Seri olmayan hediyede beklenmez. */
   repeatEnd?: number | boolean;
+}
+
+function userName(u: TikTokUser | undefined): string {
+  return (u?.displayId || u?.uniqueId || u?.nickname || '').trim();
 }
 
 export interface ChatConnection {
@@ -93,17 +112,20 @@ export class TikTokChatSource implements ChatSource {
 
     c.on('chat', (data) => {
       if (this.conn !== c) return;
-      const user = data.user?.uniqueId || data.user?.nickname || '';
-      const text = typeof data.comment === 'string' ? data.comment.trim() : '';
+      const user = userName(data.user);
+      const raw = typeof data.content === 'string' && data.content.length > 0 ? data.content : data.comment;
+      const text = typeof raw === 'string' ? raw.trim() : '';
       if (user.length === 0 || text.length === 0) return;
       const message: ChatMessage = { user, text, receivedAt: Date.now() };
       for (const h of this.handlers) h(message);
     });
     c.on('gift', (data) => {
       if (this.conn !== c) return;
-      if (!data.repeatEnd) return;
-      const user = data.user?.uniqueId || data.user?.nickname || '';
-      const giftName = data.giftDetails?.giftName?.trim() ?? '';
+      // Seri hediyede yalnızca son paket sayılır; seri olmayan hediye hemen sayılır.
+      const streakable = data.gift?.combo ?? true;
+      if (streakable && !data.repeatEnd) return;
+      const user = userName(data.user);
+      const giftName = (data.gift?.name ?? data.giftDetails?.giftName ?? '').trim();
       if (user.length === 0 || giftName.length === 0) return;
       const message: GiftMessage = { user, giftName, receivedAt: Date.now() };
       for (const h of this.giftHandlers) h(message);
